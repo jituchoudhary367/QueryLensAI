@@ -7,7 +7,8 @@ class SQLGenerator:
         self.client = OpenAI(api_key=settings.OPENAI_API_KEY)
         self.model = "gpt-4o" # default model, could be configurable
 
-    def generate_sql(self, question: str, schema: list, db_engine: str, error_feedback: str = None) -> str:
+    def generate_sql(self, question: str, schema: list, db_engine: str, error_feedback: str = None, 
+                     previous_question: str = None, previous_sql: str = None) -> str:
         """
         Generates SQL for the given question and schema.
         If error_feedback is provided, it asks the LLM to fix the previously generated query.
@@ -25,7 +26,13 @@ Important Rules:
 4. Only use tables and columns explicitly provided in the schema.
 """
         
-        user_content = f"Schema:\n{schema_json}\n\nQuestion: {question}"
+        user_content = f"Schema:\n{schema_json}\n\n"
+        
+        if previous_question and previous_sql:
+            user_content += f"Previous Question: {previous_question}\nPrevious SQL: {previous_sql}\n\n"
+            user_content += f"Follow-up Question: {question}"
+        else:
+            user_content += f"Question: {question}"
         
         if error_feedback:
             user_content += f"\n\nThe previous query you generated failed with this error: {error_feedback}. Please fix the query."

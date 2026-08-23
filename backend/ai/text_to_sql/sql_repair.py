@@ -9,7 +9,7 @@ class SQLRepairLoop:
         self.db_engine = db_engine
         self.max_attempts = 2
 
-    def generate_and_validate(self, question: str, schema: list) -> str:
+    def generate_and_validate(self, question: str, schema: list, previous_question: str = None, previous_sql: str = None) -> str:
         """
         Attempts to generate and validate SQL. If it fails, feeds the error back to the LLM.
         """
@@ -18,7 +18,14 @@ class SQLRepairLoop:
         for attempt in range(self.max_attempts):
             try:
                 # 1. Generate
-                raw_sql = self.generator.generate_sql(question, schema, self.db_engine, error_feedback=last_error)
+                raw_sql = self.generator.generate_sql(
+                    question, 
+                    schema, 
+                    self.db_engine, 
+                    error_feedback=last_error,
+                    previous_question=previous_question,
+                    previous_sql=previous_sql
+                )
                 
                 # 2. Validate
                 safe_sql = self.validator.validate_and_format(raw_sql)
