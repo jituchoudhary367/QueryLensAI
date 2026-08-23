@@ -3,39 +3,46 @@ from openai import OpenAI
 from ...core.config import settings
 
 class SQLGenerator:
-    def __init__(self):
+    def __init__(self, dialect: str = "PostgreSQL"):
         self.client = OpenAI(api_key=settings.OPENAI_API_KEY)
         self.model = "gpt-4o" # default model, could be configurable
+        self.dialect = dialect
 
-    def generate_sql(self, question: str, schema: list, db_engine: str, error_feedback: str = None, 
-                     previous_question: str = None, previous_sql: str = None) -> str:
+    def generate_sql(self, 
+                     question: str, 
+                     schema_context: list, 
+                     previous_question: str = None, 
+                     previous_sql: str = None,
+                     business_context: list = None,
+                     error_feedback: str = None) -> str:
         """
-        Generates SQL for the given question and schema.
-        If error_feedback is provided, it asks the LLM to fix the previously generated query.
+        Generates a SQL query using the LLM based on the user's question, schema, and optional conversational/business context.
         """
-        schema_json = json.dumps(schema, indent=2)
+        schema_str = json.dumps(schema_context, indent=2)
         
-        system_prompt = f"""
-You are an expert SQL assistant for a {db_engine} database. 
-Your task is to generate a valid {db_engine} SQL query based on the user's natural language question and the provided database schema.
+        system_prompt = f"""You are an expert {self.dialect} SQL developer.
+Your task is to write a highly optimized SQL query that accurately answers the user's question using the provided database schema.
 
-Important Rules:
-1. ONLY generate a SELECT query. Do not generate UPDATE, DELETE, DROP, INSERT, or any DDL commands.
-2. Return ONLY the raw SQL query. Do not include markdown formatting like ```sql ... ```. Do not include explanations.
-3. Ensure the query is compatible with {db_engine}.
-4. Only use tables and columns explicitly provided in the schema.
+Rules:
+1. Return ONLY the raw SQL query. Do not wrap it in ```sql ... ``` block. Do not provide explanations.
+2. Ensure the query is valid {self.dialect} syntax.
+3. Use fully qualified column names (e.g., table.column) if joining tables.
+4. If asked for a "top N" result and the limit is not specified, use a default limit of 100.
 """
-        
-        user_content = f"Schema:\n{schema_json}\n\n"
+
+        if business_context:
+            context_str = "\n".join([f"- {item['term']}: {item['definition']}" for item in business_context])
+            system_prompt += f"\n\nCRITICAL BUSINESS DEFINITIONS (USE THESE WHEN GENERATING SQL):\n{context_str}"
+
+        user_content = f"Schema:\n{schema_str}\n\n"
         
         if previous_question and previous_sql:
-            user_content += f"Previous Question: {previous_question}\nPrevious SQL: {previous_sql}\n\n"
-            user_content += f"Follow-up Question: {question}"
+            user_content += f"Previous Question: {previous_question}\nPrevious SQL: {previous_sql}\n\nFollow-up Question: {question}"
         else:
             user_content += f"Question: {question}"
-        
+            
         if error_feedback:
-            user_content += f"\n\nThe previous query you generated failed with this error: {error_feedback}. Please fix the query."
+            user_content += f"\n\nERROR FEEDBACK FROM PREVIOUS ATTEMPT (FIX IT):\n{error_feedback}"
 
         try:
             response = self.client.chat.completions.create(

@@ -24,14 +24,25 @@ def execute_nl_query(req: schemas.QueryRequest, background_tasks: BackgroundTask
         retriever = SchemaRetriever(db, req.connection_id)
         relevant_schema = retriever.retrieve_relevant_schema(req.question)
         
+        # 1.5 Retrieve business context
+        from ...ai.text_to_sql.business_context_retriever import BusinessContextRetriever
+        biz_retriever = BusinessContextRetriever(db, req.connection_id)
+        business_context = biz_retriever.retrieve_context(req.question)
+        
         # 2. Text-to-SQL + AST Validation via Repair Loop
-        repair_loop = SQLRepairLoop(conn.engine)
+        repair_loop = SQLRepairLoop(conn.engine, db=db, connection_id=req.connection_id)
         safe_sql = repair_loop.generate_and_validate(
             req.question, 
             relevant_schema,
             previous_question=req.previous_question,
-            previous_sql=req.previous_sql
+            previous_sql=req.previous_sql,
+            business_context=business_context
         )
+        
+        # 2.5 Query Optimization
+        from ...ai.text_to_sql.query_optimizer import QueryOptimizer
+        optimizer = QueryOptimizer(schema=relevant_schema)
+        safe_sql = optimizer.optimize(safe_sql)
         
         # 3. Execute Async or Sync
         if execute_async:
