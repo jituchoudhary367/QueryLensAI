@@ -45,6 +45,8 @@ app = FastAPI(
     openapi_url=f"{settings.API_V1_STR}/openapi.json"
 )
 
+from .api.gateway.middleware import APIGatewayMiddleware
+
 # Expose Prometheus metrics
 metrics_app = make_asgi_app()
 app.mount("/metrics", metrics_app)
@@ -52,6 +54,9 @@ app.mount("/metrics", metrics_app)
 # Instrument FastAPI and SQLAlchemy
 FastAPIInstrumentor.instrument_app(app)
 SQLAlchemyInstrumentor().instrument(engine=engine)
+
+# Add API Gateway Middleware
+app.add_middleware(APIGatewayMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -67,6 +72,12 @@ app.include_router(query_router, prefix=f"{settings.API_V1_STR}/query", tags=["q
 app.include_router(saved_queries_router, prefix=f"{settings.API_V1_STR}/saved-queries", tags=["saved-queries"])
 app.include_router(analysis_router, prefix=f"{settings.API_V1_STR}/analysis", tags=["analysis"])
 app.include_router(visualization_router, prefix=f"{settings.API_V1_STR}/visualization", tags=["visualization"])
+
+from .api.glossary.router import router as glossary_router
+app.include_router(glossary_router, prefix=f"{settings.API_V1_STR}/glossary", tags=["glossary"])
+
+from .api.permissions.router import router as permissions_router
+app.include_router(permissions_router, prefix=f"{settings.API_V1_STR}/permissions", tags=["permissions"])
 
 @app.get("/health")
 def health_check():
