@@ -4,7 +4,29 @@ from .core.config import settings
 from .api.connections.router import router as connections_router
 from .api.schema.router import router as schema_router
 from .api.query.router import router as query_router
+from .api.saved_queries.router import router as saved_queries_router
+from .api.analysis.router import router as analysis_router
 from .platform_db.database import Base, engine
+
+import logging
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SimpleSpanProcessor
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+
+# Set up basic structured logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='{"time": "%(asctime)s", "level": "%(levelname)s", "message": "%(message)s"}'
+)
+logger = logging.getLogger(__name__)
+
+# Initialize OpenTelemetry for Phase 2 basic hooks
+trace.set_tracer_provider(TracerProvider())
+trace.get_tracer_provider().add_span_processor(
+    SimpleSpanProcessor(ConsoleSpanExporter())
+)
 
 # Create platform tables if they don't exist (useful for dev, migrations better for prod)
 Base.metadata.create_all(bind=engine)
@@ -14,6 +36,10 @@ app = FastAPI(
     version=settings.VERSION,
     openapi_url=f"{settings.API_V1_STR}/openapi.json"
 )
+
+# Instrument FastAPI and SQLAlchemy
+FastAPIInstrumentor.instrument_app(app)
+SQLAlchemyInstrumentor().instrument(engine=engine)
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,6 +52,8 @@ app.add_middleware(
 app.include_router(connections_router, prefix=f"{settings.API_V1_STR}/connections", tags=["connections"])
 app.include_router(schema_router, prefix=f"{settings.API_V1_STR}/schema", tags=["schema"])
 app.include_router(query_router, prefix=f"{settings.API_V1_STR}/query", tags=["query"])
+app.include_router(saved_queries_router, prefix=f"{settings.API_V1_STR}/saved-queries", tags=["saved-queries"])
+app.include_router(analysis_router, prefix=f"{settings.API_V1_STR}/analysis", tags=["analysis"])
 
 @app.get("/health")
 def health_check():
