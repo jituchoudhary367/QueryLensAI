@@ -46,15 +46,32 @@ export async function syncSchema(connectionId: number) {
   return res.json();
 }
 
-export async function executeQuery(connectionId: number, question: string) {
+export async function executeQuery(connectionId: number, question: string, previousQuestion?: string, previousSql?: string) {
   const res = await fetch(`${API_BASE}/query/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ connection_id: connectionId, question }),
+    body: JSON.stringify({ connection_id: connectionId, question, previous_question: previousQuestion, previous_sql: previousSql }),
   });
-  if (!res.ok) {
-    const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.detail || "Query execution failed");
-  }
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function executeManualQuery(connectionId: number, sql: string) {
+  const res = await fetch(`${API_BASE}/query/editor/execute`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ connection_id: connectionId, sql }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function generateAnalysis(question: string, sql: string, rows: any[], columns: string[]) {
+  const res = await fetch(`${API_BASE}/analysis/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, sql, rows, columns }),
+  });
+  if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
