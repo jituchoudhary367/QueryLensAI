@@ -31,3 +31,30 @@ export async function deleteConnection(id: number) {
   if (!res.ok) throw new Error("Failed to delete connection");
   return true;
 }
+
+export async function fetchSchema(connectionId: number) {
+  const res = await fetch(`${API_BASE}/schema/${connectionId}`);
+  if (!res.ok) throw new Error("Failed to fetch schema");
+  return res.json();
+}
+
+export async function syncSchema(connectionId: number) {
+  const res = await fetch(`${API_BASE}/schema/${connectionId}/sync`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Failed to sync schema");
+  return res.json();
+}
+
+export async function executeQuery(connectionId: number, question: string) {
+  const res = await fetch(`${API_BASE}/query/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ connection_id: connectionId, question }),
+  });
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}));
+    throw new Error(errorData.detail || "Query execution failed");
+  }
+  return res.json();
+}
