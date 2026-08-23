@@ -96,3 +96,19 @@ export async function approveDashboardPlan(planId: number) {
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
+
+export async function fetchPermissions(connectionId: number) {
+  const res = await fetch(`${API_BASE}/permissions/${connectionId}`);
+  if (!res.ok) throw new Error("Failed to fetch permissions");
+  return res.json();
+}
+
+export async function updatePermissions(connectionId: number, updates: any[]) {
+  const res = await fetch(`${API_BASE}/permissions/batch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ connection_id: connectionId, updates }),
+  });
+  if (!res.ok) throw new Error("Failed to update permissions");
+  return res.json();
+}
