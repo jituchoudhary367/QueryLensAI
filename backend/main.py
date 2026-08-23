@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .core.config import settings
 from .api.connections.router import router as connections_router
-# from .api.schema.router import router as schema_router
+from .api.schema.router import router as schema_router
 # from .api.query.router import router as query_router
 from .platform_db.database import Base, engine
 
@@ -24,7 +24,7 @@ app.add_middleware(
 )
 
 app.include_router(connections_router, prefix=f"{settings.API_V1_STR}/connections", tags=["connections"])
-# app.include_router(schema_router, prefix=f"{settings.API_V1_STR}/schema", tags=["schema"])
+app.include_router(schema_router, prefix=f"{settings.API_V1_STR}/schema", tags=["schema"])
 # app.include_router(query_router, prefix=f"{settings.API_V1_STR}/query", tags=["query"])
 
 @app.get("/health")
