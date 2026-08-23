@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session
 
 from . import schemas
@@ -8,11 +8,13 @@ from ..connections.router import get_connector
 from ...ai.text_to_sql.schema_retriever import SchemaRetriever
 from ...ai.text_to_sql.sql_repair import SQLRepairLoop
 from ...db.query_executor import QueryExecutor
+from .editor import router as editor_router, log_audit
 
 router = APIRouter()
+router.include_router(editor_router, prefix="/editor", tags=["editor"])
 
 @router.post("/", response_model=schemas.QueryResponse)
-def execute_nl_query(req: schemas.QueryRequest, db: Session = Depends(get_db)):
+def execute_nl_query(req: schemas.QueryRequest, background_tasks: BackgroundTasks, execute_async: bool = False, db: Session = Depends(get_db)):
     conn = db.query(Connection).filter(Connection.id == req.connection_id).first()
     if not conn:
         raise HTTPException(status_code=404, detail="Connection not found")
@@ -24,12 +26,38 @@ def execute_nl_query(req: schemas.QueryRequest, db: Session = Depends(get_db)):
         
         # 2. Text-to-SQL + AST Validation via Repair Loop
         repair_loop = SQLRepairLoop(conn.engine)
-        safe_sql = repair_loop.generate_and_validate(req.question, relevant_schema)
+        safe_sql = repair_loop.generate_and_validate(
+            req.question, 
+            relevant_schema,
+            previous_question=req.previous_question,
+            previous_sql=req.previous_sql
+        )
         
-        # 3. Execute
+        # 3. Execute Async or Sync
+        if execute_async:
+            from ...workers.long_running_queries import execute_query_task
+            task = execute_query_task.delay(conn.id, safe_sql)
+            return schemas.QueryResponse(
+                sql=safe_sql,
+                task_id=task.id,
+                status="running"
+            )
+
+        # Sync Execution
         connector = get_connector(conn)
         executor = QueryExecutor(connector)
         result = executor.execute(safe_sql)
+        
+        # 4. Audit Log
+        background_tasks.add_task(
+            log_audit,
+            db=Session(db.get_bind()),
+            connection_id=conn.id,
+            action="execute_nl_query",
+            sql=safe_sql,
+            status="success",
+            execution_time_ms=result["execution_time_ms"]
+        )
         
         return schemas.QueryResponse(
             sql=safe_sql,
@@ -39,4 +67,29 @@ def execute_nl_query(req: schemas.QueryRequest, db: Session = Depends(get_db)):
             execution_time_ms=result["execution_time_ms"]
         )
     except Exception as e:
+        background_tasks.add_task(
+            log_audit,
+            db=Session(db.get_bind()),
+            connection_id=req.connection_id,
+            action="execute_nl_query",
+            sql="N/A",
+            status="error",
+            error_message=str(e)
+        )
         raise HTTPException(status_code=400, detail=str(e))
+from celery.result import AsyncResult
+from ...workers.celery_app import celery_app
+
+@router.get("/task/{task_id}")
+def get_task_status(task_id: str):
+    task_result = AsyncResult(task_id, app=celery_app)
+    if task_result.state == 'PENDING':
+        return {"status": "pending"}
+    elif task_result.state != 'FAILURE':
+        if task_result.ready():
+            return {"status": "completed", "result": task_result.result}
+        else:
+            return {"status": "running"}
+    else:
+        # Something went wrong in the background job
+        return {"status": "error", "error_message": str(task_result.info)}
