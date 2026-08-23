@@ -7,11 +7,12 @@ class ConnectionBase(BaseModel):
     engine: str
     host: Optional[str] = None
     port: Optional[int] = None
-    database: str
     username: Optional[str] = None
+    password: Optional[str] = None
+    database: str
 
 class ConnectionCreate(ConnectionBase):
-    password: Optional[str] = None
+    pass
 
 class ConnectionUpdate(BaseModel):
     name: Optional[str] = None
@@ -23,6 +24,7 @@ class ConnectionUpdate(BaseModel):
 
 class ConnectionResponse(ConnectionBase):
     id: int
+    schema_status: str = "active"
     created_at: datetime
     updated_at: Optional[datetime] = None
 

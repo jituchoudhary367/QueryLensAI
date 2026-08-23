@@ -35,6 +35,8 @@ visualization_requests_total = Counter('visualization_requests_total', 'Total nu
 dashboard_generation_success_total = Counter('dashboard_generation_success_total', 'Total successful dashboard generations')
 dashboard_generation_failure_total = Counter('dashboard_generation_failure_total', 'Total failed dashboard generations')
 powerbi_api_latency = Histogram('powerbi_api_latency_seconds', 'Latency of Power BI API calls')
+query_execution_latency = Histogram('query_execution_latency_seconds', 'Latency of NL to SQL Query Executions')
+query_errors_total = Counter('query_errors_total', 'Total number of failed queries')
 
 # Create platform tables if they don't exist (useful for dev, migrations better for prod)
 Base.metadata.create_all(bind=engine)
@@ -78,6 +80,9 @@ app.include_router(glossary_router, prefix=f"{settings.API_V1_STR}/glossary", ta
 
 from .api.permissions.router import router as permissions_router
 app.include_router(permissions_router, prefix=f"{settings.API_V1_STR}/permissions", tags=["permissions"])
+
+from .api.stream.router import router as stream_router
+app.include_router(stream_router, prefix=f"{settings.API_V1_STR}/stream", tags=["stream"])
 
 @app.get("/health")
 def health_check():

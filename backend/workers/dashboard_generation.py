@@ -15,7 +15,7 @@ from ..powerbi.report_service import ReportService
 from ..powerbi.dashboard_service import DashboardService
 
 @shared_task(bind=True)
-def generate_dashboard_task(self, plan_id: int):
+def generate_dashboard_task(self, plan_id: int, channel_id: str = None):
     """
     1. Loads the approved DashboardPlan.
     2. Plans independent SQL queries for each visual.
@@ -23,10 +23,14 @@ def generate_dashboard_task(self, plan_id: int):
     4. Executes the queries.
     5. Transforms data and pushes to Power BI.
     """
+    from ..api.stream.redis_client import publish_status
+    
     db = SessionLocal()
     try:
+        if channel_id: publish_status(channel_id, "planning", {"message": "Loading plan and analyzing schema..."})
         plan = db.query(DashboardPlan).filter(DashboardPlan.id == plan_id).first()
         if not plan:
+            if channel_id: publish_status(channel_id, "error", {"message": "Plan not found"})
             return {"status": "error", "message": "Plan not found"}
             
         conn_model = db.query(Connection).filter(Connection.id == plan.connection_id).first()
@@ -40,7 +44,8 @@ def generate_dashboard_task(self, plan_id: int):
         sql_plans = planner.plan_sql_for_visuals(plan.spec_json, schema)
         
         # 3. Validate & Execute
-        validator = SQLValidator(db_engine=conn_model.engine)
+        if channel_id: publish_status(channel_id, "executing sql", {"message": f"Executing {len(sql_plans)} independent SQL queries..."})
+        validator = SQLValidator(db_engine=conn_model.engine, db=db, connection_id=conn_model.id)
         executor = QueryExecutor(conn_model.get_connection_url())
         
         datasets_data = {}
@@ -58,7 +63,8 @@ def generate_dashboard_task(self, plan_id: int):
             result = executor.execute_query(final_sql)
             datasets_data[visual_plan["title"]] = result
             
-        # 4. Power BI Adapter execution (Stubbed logic simulating a push)
+        # 4. Power BI Adapter execution
+        if channel_id: publish_status(channel_id, "preparing dataset", {"message": "Creating Power BI datasets..."})
         dataset_svc = DatasetService()
         report_svc = ReportService()
         dashboard_svc = DashboardService()
@@ -67,6 +73,7 @@ def generate_dashboard_task(self, plan_id: int):
         schema_def = {"tables": [{"name": "MainTable", "columns": []}]} # Simplified
         dataset_id = dataset_svc.create_dataset(plan.spec_json.get("dashboard_title", "Generated Dashboard"), schema_def)
         
+        if channel_id: publish_status(channel_id, "publishing to power bi", {"message": "Publishing data and generating report..."})
         # Simulating pushing data
         for title, result in datasets_data.items():
             dataset_svc.push_data(dataset_id, "MainTable", result["rows"])
@@ -82,9 +89,13 @@ def generate_dashboard_task(self, plan_id: int):
             
         plan.status = "deployed"
         db.commit()
+        
+        if channel_id: publish_status(channel_id, "done", {"message": "Dashboard successfully deployed.", "embedUrl": "https://app.powerbi.com/reportEmbed?reportId=dummy", "token": "dummy_token"})
+        
         return {"status": "success", "dashboard_id": dash_id, "report_id": report_id, "dataset_id": dataset_id}
         
     except Exception as e:
+        if channel_id: publish_status(channel_id, "error", {"message": f"Generation failed: {str(e)}"})
         if plan:
             plan.status = "failed"
             db.commit()

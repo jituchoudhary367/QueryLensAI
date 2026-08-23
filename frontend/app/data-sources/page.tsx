@@ -57,6 +57,7 @@ export default function DataSourcesPage() {
                 <th className="py-2">Engine</th>
                 <th className="py-2">Host</th>
                 <th className="py-2">Database</th>
+                <th className="py-2">Schema Status</th>
                 <th className="py-2">Actions</th>
               </tr>
             </thead>
@@ -67,6 +68,13 @@ export default function DataSourcesPage() {
                   <td className="py-2">{conn.engine}</td>
                   <td className="py-2">{conn.host || "Local"}</td>
                   <td className="py-2">{conn.database}</td>
+                  <td className="py-2">
+                    {conn.schema_status === 'stale' ? (
+                      <span className="text-xs bg-red-100 text-red-700 px-2 py-1 rounded">Stale</span>
+                    ) : (
+                      <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Active</span>
+                    )}
+                  </td>
                   <td className="py-2 space-x-2">
                     <button
                       onClick={() => handleTest(conn.id)}

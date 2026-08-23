@@ -61,12 +61,24 @@ def get_plans(connection_id: int = None, db: Session = Depends(get_db)):
         query = query.filter(DashboardPlan.connection_id == connection_id)
     return query.all()
 
+from fastapi import Header
+import json
+
 @router.post("/plans/{plan_id}/approve")
-def approve_plan(plan_id: int, db: Session = Depends(get_db)):
+def approve_plan(plan_id: int, channel_id: str = None, idempotency_key: str = Header(None), db: Session = Depends(get_db)):
     """
     Approves the plan and triggers the background worker to execute SQL 
     and push to Power BI.
+    Uses Idempotency-Key to prevent duplicate deployments.
     """
+    from ..stream.redis_client import redis_client
+    
+    if idempotency_key:
+        cache_key = f"idemp_viz_{idempotency_key}"
+        cached = redis_client.get(cache_key)
+        if cached:
+            return json.loads(cached)
+            
     plan = db.query(DashboardPlan).filter(DashboardPlan.id == plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="Plan not found")
@@ -79,6 +91,11 @@ def approve_plan(plan_id: int, db: Session = Depends(get_db)):
     
     # Trigger Celery Worker for Generation
     from ...workers.dashboard_generation import generate_dashboard_task
-    task = generate_dashboard_task.delay(plan.id)
+    task = generate_dashboard_task.delay(plan.id, channel_id)
     
-    return {"message": "Plan approved. Generation started.", "task_id": task.id}
+    response_data = {"message": "Plan approved. Generation started.", "task_id": task.id}
+    
+    if idempotency_key:
+        redis_client.setex(f"idemp_viz_{idempotency_key}", 3600, json.dumps(response_data))
+        
+    return response_data

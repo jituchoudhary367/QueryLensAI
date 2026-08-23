@@ -44,15 +44,42 @@ Rules:
         if error_feedback:
             user_content += f"\n\nERROR FEEDBACK FROM PREVIOUS ATTEMPT (FIX IT):\n{error_feedback}"
 
+        import time
+        from tenacity import retry, wait_exponential, stop_after_attempt, retry_if_exception_type
+
+        # Simple Circuit Breaker (in-memory for demo, should be Redis in pure stateless prod)
+        if getattr(self.__class__, '_circuit_breaker_tripped_until', 0) > time.time():
+            raise RuntimeError("AI service temporarily unavailable, try again shortly")
+
+        @retry(
+            wait=wait_exponential(multiplier=1, min=2, max=10), 
+            stop=stop_after_attempt(3),
+            retry=retry_if_exception_type(Exception),
+            reraise=True
+        )
+        def _call_llm():
+            try:
+                response = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_content}
+                    ],
+                    temperature=0.0
+                )
+                # Reset circuit breaker on success
+                self.__class__._consecutive_failures = 0
+                return response
+            except Exception as e:
+                failures = getattr(self.__class__, '_consecutive_failures', 0) + 1
+                self.__class__._consecutive_failures = failures
+                if failures >= 3:
+                    # Trip for 60 seconds
+                    self.__class__._circuit_breaker_tripped_until = time.time() + 60
+                raise e
+
         try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_content}
-                ],
-                temperature=0.0
-            )
+            response = _call_llm()
             raw_sql = response.choices[0].message.content.strip()
             
             # Basic cleanup if the LLM still returns markdown
@@ -65,4 +92,7 @@ Rules:
                 
             return raw_sql.strip()
         except Exception as e:
-            raise RuntimeError(f"LLM Generation failed: {str(e)}")
+            # If it's already a circuit breaker error, just raise it cleanly
+            if "unavailable" in str(e):
+                raise e
+            raise RuntimeError(f"LLM Generation failed after retries: {str(e)}")

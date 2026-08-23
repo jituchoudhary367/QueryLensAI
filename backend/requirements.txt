@@ -21,3 +21,6 @@ numpy
 celery
 redis
 prometheus-client
+redis
+sse-starlette
+tenacity

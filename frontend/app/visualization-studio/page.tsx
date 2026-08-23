@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { LayoutDashboard, Play, Check, X, Loader2 } from "lucide-react";
+import { LayoutDashboard, Play, Check, X, Loader2, ServerCrash } from "lucide-react";
 import { fetchConnections, requestDashboardPlan, approveDashboardPlan } from "../../lib/api";
 import { PowerBIEmbed } from "../../components/powerbi/PowerBIEmbed";
+import { useSSE } from "../../lib/useSSE";
 
 export default function VisualizationStudio() {
   const [selectedConnection, setSelectedConnection] = useState<number | null>(null);
@@ -12,8 +13,19 @@ export default function VisualizationStudio() {
   
   // States
   const [currentPlan, setCurrentPlan] = useState<any>(null);
-  const [generationStatus, setGenerationStatus] = useState<string | null>(null);
+  const [channelId, setChannelId] = useState<string | null>(null);
+  
+  const sse = useSSE(channelId);
   const [generatedArtifacts, setGeneratedArtifacts] = useState<any>(null);
+
+  useEffect(() => {
+    if (sse.status === 'done' && sse.data?.embedUrl) {
+      setGeneratedArtifacts({
+        embedUrl: sse.data.embedUrl,
+        token: sse.data.token
+      });
+    }
+  }, [sse.status, sse.data]);
 
   const { data: connections = [] } = useQuery({
     queryKey: ["connections"],
@@ -28,27 +40,24 @@ export default function VisualizationStudio() {
   });
 
   const approveMutation = useMutation({
-    mutationFn: () => approveDashboardPlan(currentPlan.id),
+    mutationFn: (chan: string) => approveDashboardPlan(currentPlan.id, chan),
     onSuccess: (data) => {
-      setGenerationStatus("Dashboard generation task started. Monitoring...");
-      
-      // Since it's a Celery background task, we simulate polling success for UI demo
-      setTimeout(() => {
-        setGenerationStatus("Success! Power BI Dashboard Created.");
-        setGeneratedArtifacts({
-          embedUrl: "https://app.powerbi.com/reportEmbed?reportId=dummy",
-          token: "dummy_embed_token_abc123"
-        });
-      }, 3000);
+      // Background task started
     },
   });
 
   const handleRequestPlan = () => {
     if (!selectedConnection || !requestText.trim()) return;
     setCurrentPlan(null);
-    setGenerationStatus(null);
+    setChannelId(null);
     setGeneratedArtifacts(null);
     planMutation.mutate();
+  };
+
+  const handleApprove = () => {
+    const newChannel = `viz_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+    setChannelId(newChannel);
+    approveMutation.mutate(newChannel);
   };
 
   return (
@@ -119,8 +128,8 @@ export default function VisualizationStudio() {
               </button>
               <button 
                 className="px-4 py-2 bg-purple-600 text-white rounded hover:bg-purple-700 flex items-center gap-2 text-sm disabled:opacity-50"
-                onClick={() => approveMutation.mutate()}
-                disabled={approveMutation.isPending}
+                onClick={handleApprove}
+                disabled={approveMutation.isPending || sse.status !== 'idle'}
               >
                 {approveMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                 Approve & Generate Dashboard
@@ -159,19 +168,26 @@ export default function VisualizationStudio() {
       )}
 
       {/* Generation Status & Result */}
-      {generationStatus && (
+      {sse.status !== 'idle' && (
         <div className="bg-white border rounded-lg shadow-sm p-6 flex flex-col items-center flex-1">
           {generatedArtifacts ? (
             <div className="w-full h-full flex flex-col gap-4">
               <div className="text-green-600 font-semibold flex items-center gap-2 justify-center mb-4">
-                <Check className="w-5 h-5" /> {generationStatus}
+                <Check className="w-5 h-5" /> Dashboard successfully deployed
               </div>
               <PowerBIEmbed embedUrl={generatedArtifacts.embedUrl} token={generatedArtifacts.token} />
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center h-full text-gray-500 gap-4">
-              <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
-              <span>{generationStatus}</span>
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-500"></div>
+              <div className="text-lg font-medium text-purple-600 uppercase tracking-wide">
+                {sse.status === 'connecting' ? 'Connecting...' : sse.status}
+              </div>
+              {sse.data?.message && (
+                <div className="text-sm text-gray-500 max-w-md text-center">
+                  {sse.data.message}
+                </div>
+              )}
             </div>
           )}
         </div>

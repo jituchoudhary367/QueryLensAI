@@ -13,8 +13,22 @@ from .editor import router as editor_router, log_audit
 router = APIRouter()
 router.include_router(editor_router, prefix="/editor", tags=["editor"])
 
+from fastapi import Header
+import json
+
 @router.post("/", response_model=schemas.QueryResponse)
-def execute_nl_query(req: schemas.QueryRequest, background_tasks: BackgroundTasks, execute_async: bool = False, db: Session = Depends(get_db)):
+def execute_nl_query(req: schemas.QueryRequest, background_tasks: BackgroundTasks, execute_async: bool = False, idempotency_key: str = Header(None), db: Session = Depends(get_db)):
+    from ..stream.redis_client import publish_status, redis_client
+    
+    if idempotency_key:
+        cache_key = f"idemp_query_{idempotency_key}"
+        cached = redis_client.get(cache_key)
+        if cached:
+            return json.loads(cached)
+            
+    if req.channel_id:
+        publish_status(req.channel_id, "validating", {"message": "Validating and planning query..."})
+        
     conn = db.query(Connection).filter(Connection.id == req.connection_id).first()
     if not conn:
         raise HTTPException(status_code=404, detail="Connection not found")
@@ -44,10 +58,13 @@ def execute_nl_query(req: schemas.QueryRequest, background_tasks: BackgroundTask
         optimizer = QueryOptimizer(schema=relevant_schema)
         safe_sql = optimizer.optimize(safe_sql)
         
+        if req.channel_id:
+            publish_status(req.channel_id, "executing", {"message": "Executing optimized SQL...", "sql": safe_sql})
+            
         # 3. Execute Async or Sync
         if execute_async:
             from ...workers.long_running_queries import execute_query_task
-            task = execute_query_task.delay(conn.id, safe_sql)
+            task = execute_query_task.delay(conn.id, safe_sql, req.channel_id)
             return schemas.QueryResponse(
                 sql=safe_sql,
                 task_id=task.id,
@@ -57,7 +74,17 @@ def execute_nl_query(req: schemas.QueryRequest, background_tasks: BackgroundTask
         # Sync Execution
         connector = get_connector(conn)
         executor = QueryExecutor(connector)
+        
+        import time
+        start_time = time.time()
         result = executor.execute(safe_sql)
+        elapsed = time.time() - start_time
+        
+        from ...main import query_execution_latency
+        query_execution_latency.observe(elapsed)
+        
+        if req.channel_id:
+            publish_status(req.channel_id, "done", {"message": "Query complete."})
         
         # 4. Audit Log
         background_tasks.add_task(
@@ -70,14 +97,30 @@ def execute_nl_query(req: schemas.QueryRequest, background_tasks: BackgroundTask
             execution_time_ms=result["execution_time_ms"]
         )
         
-        return schemas.QueryResponse(
+        response_data = schemas.QueryResponse(
             sql=safe_sql,
             columns=result["columns"],
             rows=result["rows"],
             row_count=result["row_count"],
             execution_time_ms=result["execution_time_ms"]
         )
+        
+        if idempotency_key:
+            # Pydantic v2 uses model_dump(), falling back to dict() if v1
+            try:
+                dumped = response_data.model_dump()
+            except AttributeError:
+                dumped = response_data.dict()
+            redis_client.setex(f"idemp_query_{idempotency_key}", 3600, json.dumps(dumped))
+            
+        return response_data
     except Exception as e:
+        from ...main import query_errors_total
+        query_errors_total.inc()
+        
+        if req.channel_id:
+            publish_status(req.channel_id, "error", {"message": str(e)})
+            
         background_tasks.add_task(
             log_audit,
             db=Session(db.get_bind()),

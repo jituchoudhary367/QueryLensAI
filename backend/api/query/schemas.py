@@ -6,6 +6,7 @@ class QueryRequest(BaseModel):
     question: str
     previous_question: Optional[str] = None
     previous_sql: Optional[str] = None
+    channel_id: Optional[str] = None
 
 class QueryResponse(BaseModel):
     sql: str

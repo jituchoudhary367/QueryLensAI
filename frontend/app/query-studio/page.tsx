@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Play, Database, Sparkles, Save, ArrowRight } from "lucide-react";
+import { Play, Database, Sparkles, Save, ArrowRight, ServerCrash } from "lucide-react";
 import { fetchConnections, fetchSchema, executeQuery, executeManualQuery, generateAnalysis } from "../../lib/api";
 import { SchemaExplorer } from "../../components/schema-explorer";
 import { QuickChart } from "../../components/quick-charts/QuickChart";
 import { InsightsPanel } from "../../components/analysis/InsightsPanel";
+import { useSSE } from "../../lib/useSSE";
 
 export default function QueryStudio() {
   const [selectedConnection, setSelectedConnection] = useState<number | null>(null);
@@ -15,6 +16,7 @@ export default function QueryStudio() {
   const [question, setQuestion] = useState("");
   const [sqlContext, setSqlContext] = useState({ question: "", sql: "" });
   const [isFollowUp, setIsFollowUp] = useState(false);
+  const [channelId, setChannelId] = useState<string | null>(null);
   
   // Editor state
   const [editableSql, setEditableSql] = useState("");
@@ -240,9 +242,28 @@ export default function QueryStudio() {
               </div>
             )}
             
-            {!queryResult && !queryError && !queryMutation.isPending && (
+            {!queryResult && !queryError && !queryMutation.isPending && sse.status === 'idle' && (
               <div className="h-full flex items-center justify-center text-gray-400">
                 Ask a question to begin
+              </div>
+            )}
+            
+            {(queryMutation.isPending || sse.status !== 'idle') && !queryResult && !queryError && (
+              <div className="h-full flex flex-col items-center justify-center text-gray-500 gap-4">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
+                <div className="text-lg font-medium text-blue-600 uppercase tracking-wide">
+                  {sse.status === 'connecting' ? 'Connecting...' : sse.status}
+                </div>
+                {sse.data?.message && (
+                  <div className="text-sm text-gray-500 max-w-md text-center">
+                    {sse.data.message}
+                  </div>
+                )}
+                {sse.data?.sql && (
+                  <pre className="text-xs bg-gray-100 p-2 rounded mt-2 max-w-md overflow-x-auto">
+                    {sse.data.sql}
+                  </pre>
+                )}
               </div>
             )}
 

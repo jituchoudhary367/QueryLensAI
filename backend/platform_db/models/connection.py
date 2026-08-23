@@ -12,6 +12,7 @@ class Connection(Base):
     host = Column(String, nullable=True)
     port = Column(Integer, nullable=True)
     database = Column(String, nullable=False)
+    schema_status = Column(String, default="active", nullable=False)
     username = Column(String, nullable=True)
     _password = Column("password", String, nullable=True)
     
